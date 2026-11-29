@@ -131,3 +131,13 @@ playlists:
     path:
       - *base_music_path
       - *to_check_out
+  - food_drink_and_travel:
+    name: food_drink_and_travel
+    # Single videos: add more links to this list as needed.
+    url:
+      - https://youtu.be/z9qQ2ZQsSCw
+      - https://youtu.be/HWMga1ULQEU
+    format: *1080
+    path:
+      - *base_video_path
+      - "food, drink and travel"

@@ -1,2 +1,2 @@
-yt-dlp>=2025.10.14
+yt-dlp[default]>=2026.11.23
 PyYAML>=6.0

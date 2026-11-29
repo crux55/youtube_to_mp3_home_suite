@@ -42,11 +42,8 @@ ydl_opts = {
     # .mp4 output template were left behind as *.fNNN.mp4/webm pieces.
     'merge_output_format': 'mp4',
     'http_chunk_size': 10485760,  # 10MB chunks
-    # 'web' keeps full-quality DASH formats for video playlists; 'android' is
-    # dropped since its https formats now require a GVS PO token we don't
-    # provide and it was only generating warnings. 'mweb'/'tv' are fallbacks
-    # that still work unauthenticated when 'web' formats get SABR-throttled.
-    'extractor_args': {'youtube': {'player_client': ['web', 'mweb', 'tv']}},
+    # Don't pin YouTube player_client here: a hand-picked list goes stale and
+    # silently falls back to 360p. yt-dlp's defaults are kept current.
     }
 
 _cookie_file = os.environ.get('YOUTUBE_COOKIES_FILE', '')

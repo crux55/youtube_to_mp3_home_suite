@@ -254,6 +254,11 @@ def run_playlist_downloads():
                     else:
                         file_path_and_regex = folder_for_download + '/%(title)s.mp4'
                         tmp_ops = ydl_opts.copy()
+                        # Prefer H.264 + AAC so players (e.g. SHIELD) can direct
+                        # play instead of making Jellyfin transcode AV1. A sort
+                        # preference, not a filter: resolution still comes first,
+                        # and other codecs are used if H.264 isn't offered.
+                        tmp_ops['format_sort'] = ['res', 'vcodec:h264', 'acodec:aac']
 
                     tmp_ops['outtmpl'] = file_path_and_regex
                     tmp_ops['format'] = resolved_format

@@ -7,6 +7,8 @@ from pathlib import Path
 import time
 import logging
 import re
+import sys
+import urllib.request
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
@@ -25,6 +27,95 @@ def normalize_config_path(path_value):
         return os.path.normpath(os.path.join(MEDIA_ROOT, suffix))
     return os.path.normpath(path_value)
 
+
+# ---------------------------------------------------------------------------
+# Run report + phone/watch notifications
+# ---------------------------------------------------------------------------
+# Errors that just mean "this video is gone" - expected, never worth an alert.
+EXPECTED_ERRORS = (
+    "Video unavailable",
+    "This video is not available",
+    "This video has been removed",
+    "account associated with this video has been terminated",
+    "Private video",
+    "This video is private",
+    "members-only",
+    "copyright grounds",
+    "unavailable videos are hidden",
+)
+# Errors that mean YouTube is blocking us or yt-dlp is out of date.
+BLOCKED_ERRORS = (
+    "Sign in to confirm",
+    "not a bot",
+    "HTTP Error 429",
+    "HTTP Error 403",
+    "Signature extraction failed",
+    "nsig extraction failed",
+)
+
+report = {"downloaded": [], "expected_errors": 0, "errors": [], "blocked": False}
+
+
+class ReportLogger:
+    """yt-dlp logger: prints like normal, but also records what happened."""
+
+    def debug(self, msg):
+        if not msg.startswith('[debug] '):
+            print(msg, flush=True)
+
+    def info(self, msg):
+        print(msg, flush=True)
+
+    def warning(self, msg):
+        print(f"WARNING: {msg}", flush=True)
+
+    def error(self, msg):
+        print(msg, file=sys.stderr, flush=True)
+        if any(e in msg for e in EXPECTED_ERRORS):
+            report["expected_errors"] += 1
+            return
+        if any(e in msg for e in BLOCKED_ERRORS):
+            report["blocked"] = True
+        report["errors"].append(msg.replace("ERROR: ", "", 1)[:200])
+
+
+def record_download(filepath):
+    """yt-dlp post_hook: called once per finished file, after merging/converting."""
+    report["downloaded"].append(os.path.basename(filepath))
+
+
+def notify(title, body, priority="normal"):
+    """Send a notification to the queue (watch app). No-op if not configured."""
+    url = os.environ.get('NOTIFY_URL', '').strip()
+    token = os.environ.get('NOTIFY_TOKEN', '').strip()
+    if not url or not token:
+        return
+    data = json.dumps({"title": title[:500], "body": body[:4000], "priority": priority}).encode()
+    req = urllib.request.Request(url, data=data, method='POST', headers={
+        'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'})
+    try:
+        urllib.request.urlopen(req, timeout=15).read()
+    except Exception as e:
+        logger.warning(f"Could not send notification: {e}")
+
+
+def send_run_report():
+    """One message per run, only when something happened."""
+    new = report["downloaded"]
+    errors = report["errors"]
+    if report["blocked"]:
+        notify("YouTube suite: blocked by YouTube",
+               f"{len(errors)} errors, {len(new)} downloaded. yt-dlp may need updating or cookies.\n"
+               + "\n".join(errors[:5]), "high")
+    elif errors:
+        notify("YouTube suite: download errors",
+               f"{len(errors)} errors, {len(new)} downloaded.\n" + "\n".join(errors[:5]), "high")
+    elif new:
+        notify(f"YouTube suite: {len(new)} new",
+               "\n".join(new[:20]) + (f"\n...and {len(new) - 20} more" if len(new) > 20 else ""))
+    logger.info(f"Run summary: {len(new)} downloaded, {len(errors)} errors, "
+                f"{report['expected_errors']} unavailable/private skipped")
+
 ydl_opts = {
     'nooverwrites': True,
     'ignoreerrors': True,
@@ -42,6 +133,14 @@ ydl_opts = {
     # .mp4 output template were left behind as *.fNNN.mp4/webm pieces.
     'merge_output_format': 'mp4',
     'http_chunk_size': 10485760,  # 10MB chunks
+    # Be gentle with YouTube: a pause before each download and between page
+    # requests makes "Sign in to confirm you're not a bot" blocks much rarer.
+    'sleep_interval': 5,
+    'max_sleep_interval': 15,
+    'sleep_interval_requests': 1,
+    'noprogress': True,  # keep the journal readable
+    'logger': ReportLogger(),
+    'post_hooks': [record_download],
     # Don't pin YouTube player_client here: a hand-picked list goes stale and
     # silently falls back to 360p. yt-dlp's defaults are kept current.
     }
@@ -217,7 +316,12 @@ def read_datas(file):
         return content
 
 def main():
-    run_playlist_downloads()
+    try:
+        run_playlist_downloads()
+    except Exception as e:
+        report["errors"].append(f"Run crashed: {e}")
+        logger.exception("Run crashed")
+    send_run_report()
 
 def run_playlist_downloads():
     """Run the standard playlist downloads from playlists.yaml"""
